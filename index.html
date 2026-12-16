@@ -36,16 +36,44 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 <button type="button" id="sound" title="认真的雪" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="muted" d="m16 10 5 5m0-5-5 5"/><path class="on" d="M16 9q3 3 0 6m3-9q6 6 0 12"/></svg><span id="soundLabel">开启声音</span></button>
 </nav>
 <div id="note" role="status" hidden></div>
-<audio id="song" src="./music.mp3" preload="auto" loop playsinline webkit-playsinline x5-playsinline x5-video-player-type="h5-page" x5-video-player-fullscreen="false"></audio>
+<audio id="song" preload="auto" loop playsinline webkit-playsinline x5-playsinline x5-video-player-type="h5-page" x5-video-player-fullscreen="false"></audio>
 <script>
 (()=>{
   'use strict';
   const track=document.getElementById('song');
   const scene=document.getElementById('snow');
-  let wanted=true,pending=false,away=false,request=0,started=false,retryTimer=0,retries=0;
+  const MUSIC_URLS=(()=>{const raw=["https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/Tr0db3ebSox9aVxiAlvc0ToHn2w","./music.mp3"];const list=Array.isArray(raw)?raw.filter(Boolean):[];return list.length?list:['./music.mp3']})();
+  let urlIdx=0,failCount=0,wanted=true,pending=false,away=false,request=0,started=false,retryTimer=0,retries=0,probeTimer=0;
   function visible(){return !away&&!document.hidden}
   function changed(){window.dispatchEvent(new Event('noelmusicchange'))}
   function clearRetry(){clearTimeout(retryTimer);retryTimer=0}
+  function clearProbe(){clearTimeout(probeTimer);probeTimer=0}
+  function useUrl(i){
+    urlIdx=((i%MUSIC_URLS.length)+MUSIC_URLS.length)%MUSIC_URLS.length;
+    const src=MUSIC_URLS[urlIdx];
+    if(track.getAttribute('src')!==src){
+      track.setAttribute('src',src);
+      try{track.load()}catch(e){}
+      armProbe();
+    }
+  }
+  function hasNext(){return MUSIC_URLS.length>1}
+  function fallback(){
+    if(!hasNext()||failCount>=MUSIC_URLS.length)return false;
+    failCount++;clearRetry();clearProbe();retries=0;
+    useUrl(urlIdx+1);
+    changed();
+    return true
+  }
+  function armProbe(){
+    clearProbe();
+    if(!hasNext())return;
+    probeTimer=setTimeout(()=>{
+      if(visible()&&!track.error&&track.readyState<2&&track.paused){
+        if(fallback()&&wanted&&visible())start(false);
+      }
+    },3200);
+  }
   function stop(){
     ++request;pending=false;clearRetry();try{track.pause()}catch(e){};changed()
   }
@@ -63,6 +91,7 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
     if(!wanted||!visible())return false;
     if(!track.paused&&!track.ended)return true;
     if(pending&&!fromGesture)return false;
+    if(track.error&&hasNext())fallback();
     const id=++request;pending=true;
     try{
       if(track.error){try{track.load()}catch(e){}}
@@ -72,10 +101,14 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
       if(id!==request)return false;
       pending=false;
       if(!wanted||!visible()){try{track.pause()}catch(e){};return false}
-      if(!track.paused){started=true;retries=0;changed();return true}
+      if(!track.paused){started=true;retries=0;clearProbe();changed();return true}
       armRetry();return false
     }catch(e){
       if(id===request)pending=false;
+      if(track.error&&fallback()){
+        setTimeout(()=>{if(wanted&&visible()&&track.paused)start(fromGesture)},80);
+        changed();return false
+      }
       armRetry();
       changed();
       return false
@@ -108,18 +141,23 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
     },
     replay(){
       wanted=true;started=true;
+      if(track.error&&hasNext())fallback();
       if(track.readyState>0){try{track.currentTime=0}catch(e){}}
       if(track.paused)start(true);
       else changed()
     }
   };
-  track.addEventListener('playing',()=>{started=true;pending=false;retries=0;clearRetry();changed()});
+  track.addEventListener('playing',()=>{started=true;pending=false;retries=0;failCount=0;clearRetry();clearProbe();changed()});
   track.addEventListener('pause',changed);
   track.addEventListener('waiting',()=>{if(wanted&&visible()&&track.paused)start(false)});
   track.addEventListener('stalled',()=>{if(wanted&&visible()&&track.paused)start(false)});
   track.addEventListener('canplay',()=>{if(wanted&&visible()&&track.paused&&started)start(false)});
   track.addEventListener('ended',()=>{if(wanted){try{track.currentTime=0}catch(e){};start(true)}});
-  track.addEventListener('error',()=>{pending=false;started=false;changed();armRetry()});
+  track.addEventListener('error',()=>{
+    pending=false;started=false;changed();
+    if(fallback()){if(wanted&&visible())setTimeout(()=>start(false),100)}
+    else armRetry();
+  });
   // any touch / click on the scene counts as a user gesture that unlocks audio
   scene.addEventListener('pointerdown',unlock,{passive:true});
   scene.addEventListener('touchstart',unlock,{passive:true});
@@ -129,6 +167,7 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
   window.addEventListener('pageshow',()=>{away=false;refresh()});
   document.addEventListener('WeixinJSBridgeReady',wxKick,{once:true});
   track.addEventListener('loadedmetadata',()=>{if(wanted&&visible()&&track.paused)armRetry()});
+  useUrl(0);
   if(window.WeixinJSBridge)wxKick();
 })();
 
